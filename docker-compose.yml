@@ -1,0 +1,33 @@
+# Runs the whole store. The database is Neon (cloud), configured in backend/.env
+services:
+  migrate:
+    build: ./backend
+    image: lumastore-backend
+    env_file: ./backend/.env
+    command: ["node", "node_modules/typeorm/cli.js", "migration:run", "-d", "dist/database/data-source.js"]
+
+  backend:
+    image: lumastore-backend
+    env_file: ./backend/.env
+    environment:
+      PORT: 3000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # checks that the server answers, without waking the database every few seconds
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api').then(()=>process.exit(0)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: lumastore-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
