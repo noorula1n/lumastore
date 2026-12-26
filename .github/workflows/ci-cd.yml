@@ -82,31 +82,33 @@ jobs:
           tags: |
             ghcr.io/${{ env.OWNER }}/lumastore-${{ matrix.app }}:${{ github.sha }}
             ghcr.io/${{ env.OWNER }}/lumastore-${{ matrix.app }}:latest
-    # ---------- CD: deploy the pushed images with Docker ----------
+      # ---------- CD: deploy the Docker images to Railway ----------
   deploy:
     needs: docker
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v6
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Deploy containers
+      - name: Run database migrations on Neon
         env:
           DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
-          Set-Content backend/.env "DATABASE_URL=$env:DATABASE_URL", "DB_SSL=true", "JWT_SECRET=$env:JWT_SECRET"
-          foreach ($app in "backend", "frontend") {
-            docker pull "ghcr.io/noorula1n/lumastore-${app}:${{ github.sha }}"
-            docker tag "ghcr.io/noorula1n/lumastore-${app}:${{ github.sha }}" "lumastore-$app"
-          }
-          docker compose up -d --no-build
-      - name: Verify the store
-        run: curl.exe --fail --retry 10 --retry-delay 5 --retry-all-errors http://localhost:8080/api/products
+          docker run --rm -e DATABASE_URL -e DB_SSL=true \
+            ghcr.io/noorula1n/lumastore-backend:${{ github.sha }} \
+            node node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js
+      - name: Deploy to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          npx -y @railway/cli@latest redeploy --service lumastore-backend --from-source --yes
+          npx -y @railway/cli@latest redeploy --service lumastore-frontend --from-source --yes
+      - name: Verify the live store
+        run: |
+          sleep 90
+          curl --fail -sS --retry 12 --retry-delay 15 --retry-all-errors "${{ vars.FRONTEND_URL }}/api/products" > /dev/null
